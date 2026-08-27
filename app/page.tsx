@@ -1,69 +1,97 @@
+import Link from "next/link";
 import Image from "next/image";
+import type { Metadata } from "next";
 
-export default function Home() {
+import { auth } from "@/auth";
+import { loginWithGoogle } from "@/app/actions";
+import { SubmitButton } from "@/components/submit-button";
+
+export const metadata: Metadata = {
+  alternates: {
+    canonical: "/",
+  },
+};
+
+export default async function Home() {
+  const session = await auth();
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <main className="landing-shell">
+      <nav className="landing-nav">
+        <Link className="brand" href="/">
+          <Image
+            alt="Logo Arus"
+            className="brand-logo"
+            height={1254}
+            priority
+            src="/logo/Arus.png?v=20260827-2"
+            width={1254}
+          />
+          Arus
+        </Link>
+        {session?.user ? (
+          <Link className="button button-secondary" href="/dashboard">
+            Buka dashboard
+          </Link>
+        ) : (
+          <Link className="text-link" href="/login">
+            Masuk
+          </Link>
+        )}
+      </nav>
+
+      <section className="hero">
+        <div className="hero-copy">
+          <span className="eyebrow">Finance tracker milik Anda</span>
+          <h1>Catat keuangan tanpa menyerahkan data Anda.</h1>
+          <p>
+            Dasbor sederhana yang menyimpan transaksi langsung di Google Sheet
+            milik Anda. Mudah digunakan, tetap bisa dibuka dan diedit kapan saja.
           </p>
+          {session?.user ? (
+            <Link className="button button-primary" href="/dashboard">
+              Lanjut ke dashboard
+            </Link>
+          ) : (
+            <form action={loginWithGoogle}>
+              <SubmitButton pendingLabel="Menghubungkan...">
+                Masuk dengan Google
+              </SubmitButton>
+            </form>
+          )}
+          <small>Tanpa password tambahan. Tanpa data transaksi di browser.</small>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+        <div className="hero-panel" aria-label="Ringkasan fitur">
+          <div className="mini-card accent-card">
+            <span>Data utama</span>
+            <strong>Google Sheets</strong>
+            <p>File tetap berada di Google Drive akun Anda.</p>
+          </div>
+          <div className="mini-grid">
+            <div className="mini-card">
+              <span>Akses</span>
+              <strong>Google OAuth</strong>
+            </div>
+            <div className="mini-card">
+              <span>Penyimpanan</span>
+              <strong>2 pilihan</strong>
+            </div>
+          </div>
+          <div className="security-note">
+            <span className="status-dot" />
+            Token Google dienkripsi dan hanya diproses di server
+          </div>
         </div>
-      </main>
-    </div>
+      </section>
+
+      <footer className="landing-footer">
+        <span>© 2026 Arus</span>
+        <div>
+          <Link href="/privacy">Kebijakan Privasi</Link>
+          <Link href="/terms">Ketentuan Layanan</Link>
+        </div>
+      </footer>
+    </main>
   );
 }

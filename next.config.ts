@@ -1,7 +1,17 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  images: {
+    localPatterns: [
+      {
+        pathname: "/logo/Arus.png",
+        search: "?v=20260827-2",
+      },
+    ],
+  },
+  outputFileTracingIncludes: {
+    "/*": ["./templates/personal-budgeting-template.xlsx"],
+  },
 };
 
 export default nextConfig;
