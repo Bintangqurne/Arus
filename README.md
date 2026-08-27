@@ -83,14 +83,14 @@ berhasil divalidasi.
 
 ## Keamanan dan deployment
 
-Pada versi awal, metadata user dan token terenkripsi disimpan di
-`data/private-store.json` dengan permission file `0600`. Nilai mentah token tidak pernah
-dikirim ke Client Component atau respons browser.
+Metadata koneksi Sheet dan token OAuth tersimpan pada PostgreSQL melalui `DATABASE_URL`.
+Token disimpan dalam bentuk terenkripsi AES-256-GCM dengan kunci yang diturunkan dari
+`AUTH_SECRET`; nilai mentah token tidak pernah dikirim ke Client Component atau respons
+browser. Untuk Vercel, gunakan database persisten seperti Neon dan isi `DATABASE_URL` pada
+environment **Production** sebelum deploy.
 
-Penyimpanan file lokal ini ditujukan untuk development atau satu server persisten. Sebelum
-deploy ke Vercel, Cloudflare Workers, atau arsitektur multi-instance, pindahkan store ke
-database persisten/secret storage yang mendukung transaksi. Jangan mengganti `AUTH_SECRET`
-tanpa migrasi karena token lama tidak akan bisa didekripsi.
+Jangan mengganti `AUTH_SECRET` setelah pengguna login, karena token yang sudah ada tidak akan
+bisa didekripsi.
 
 ## Pemeriksaan
 

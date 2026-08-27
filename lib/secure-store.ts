@@ -1,8 +1,12 @@
 import "server-only";
 
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import path from "node:path";
+import { neon } from "@neondatabase/serverless";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from "node:crypto";
 
 export type StorageMode = "managed" | "own";
 export type StorageSchema = "flat" | "personal-budgeting";
@@ -37,14 +41,13 @@ type StoredUser = {
   storage?: UserStorageConfig;
 };
 
-type StoreFile = {
-  version: 1;
-  users: Record<string, StoredUser>;
+type UserRow = {
+  google_tokens: EncryptedValue | string | null;
+  storage_config: UserStorageConfig | string | null;
 };
 
-const storeDirectory = path.join(process.cwd(), "data");
-const storePath = path.join(storeDirectory, "private-store.json");
-let updateQueue: Promise<unknown> = Promise.resolve();
+let database: ReturnType<typeof neon> | undefined;
+let setupPromise: Promise<void> | undefined;
 
 function getEncryptionKey() {
   const secret = process.env.AUTH_SECRET;
@@ -57,6 +60,39 @@ function getEncryptionKey() {
     .update("keuangan:credential-store:v1:")
     .update(secret)
     .digest();
+}
+
+function getDatabase() {
+  const databaseUrl = process.env.DATABASE_URL;
+
+  if (!databaseUrl) {
+    throw new Error("DATABASE_URL wajib diisi untuk penyimpanan data Arus.");
+  }
+
+  database ??= neon(databaseUrl);
+  return database;
+}
+
+async function ensureStoreTable() {
+  setupPromise ??= (async () => {
+    const sql = getDatabase();
+
+    await sql`
+      CREATE TABLE IF NOT EXISTS arus_user_private_store (
+        user_key TEXT PRIMARY KEY,
+        google_tokens JSONB,
+        storage_config JSONB,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `;
+  })();
+
+  try {
+    await setupPromise;
+  } catch (error) {
+    setupPromise = undefined;
+    throw error;
+  }
 }
 
 function getUserKey(userId: string) {
@@ -93,76 +129,63 @@ function decrypt<T>(value: EncryptedValue): T {
   return JSON.parse(plaintext.toString("utf8")) as T;
 }
 
-async function readStore(): Promise<StoreFile> {
-  try {
-    const content = await readFile(storePath, "utf8");
-    const parsed = JSON.parse(content) as StoreFile;
-
-    if (parsed.version !== 1 || !parsed.users) {
-      throw new Error("Format credential store tidak didukung.");
-    }
-
-    return parsed;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { version: 1, users: {} };
-    }
-
-    throw error;
+function parseJson<T>(value: T | string | null): T | null {
+  if (value === null) {
+    return null;
   }
+
+  return typeof value === "string" ? (JSON.parse(value) as T) : value;
 }
 
-async function updateStore(
-  updater: (store: StoreFile) => void | Promise<void>,
-) {
-  const operation = updateQueue.then(async () => {
-    const store = await readStore();
-    await updater(store);
-    await mkdir(storeDirectory, { recursive: true, mode: 0o700 });
+async function getStoredUser(userId: string): Promise<StoredUser> {
+  await ensureStoreTable();
+  const sql = getDatabase();
+  const rows = (await sql`
+    SELECT google_tokens, storage_config
+    FROM arus_user_private_store
+    WHERE user_key = ${getUserKey(userId)}
+    LIMIT 1
+  `) as UserRow[];
+  const row = rows[0];
 
-    const temporaryPath = `${storePath}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(temporaryPath, `${JSON.stringify(store, null, 2)}\n`, {
-      encoding: "utf8",
-      mode: 0o600,
-    });
-    await rename(temporaryPath, storePath);
-  });
+  if (!row) {
+    return {};
+  }
 
-  updateQueue = operation.catch(() => undefined);
-  await operation;
+  return {
+    googleTokens: parseJson<EncryptedValue>(row.google_tokens) ?? undefined,
+    storage: parseJson<UserStorageConfig>(row.storage_config) ?? undefined,
+  };
 }
 
 export async function saveGoogleTokens(
   userId: string,
   incoming: GoogleTokenSet,
 ) {
-  await updateStore((store) => {
-    const key = getUserKey(userId);
-    const current = store.users[key] ?? {};
-    let previous: GoogleTokenSet = {};
+  const current = await getStoredUser(userId);
+  const previous = current.googleTokens
+    ? decrypt<GoogleTokenSet>(current.googleTokens)
+    : {};
+  const merged: GoogleTokenSet = {
+    accessToken: incoming.accessToken ?? previous.accessToken,
+    refreshToken: incoming.refreshToken ?? previous.refreshToken,
+    expiresAt: incoming.expiresAt ?? previous.expiresAt,
+    scope: incoming.scope ?? previous.scope,
+    tokenType: incoming.tokenType ?? previous.tokenType,
+  };
+  const sql = getDatabase();
 
-    if (current.googleTokens) {
-      previous = decrypt<GoogleTokenSet>(current.googleTokens);
-    }
-
-    const merged: GoogleTokenSet = {
-      accessToken: incoming.accessToken ?? previous.accessToken,
-      refreshToken: incoming.refreshToken ?? previous.refreshToken,
-      expiresAt: incoming.expiresAt ?? previous.expiresAt,
-      scope: incoming.scope ?? previous.scope,
-      tokenType: incoming.tokenType ?? previous.tokenType,
-    };
-
-    store.users[key] = {
-      ...current,
-      googleTokens: encrypt(merged),
-    };
-  });
+  await sql`
+    INSERT INTO arus_user_private_store (user_key, google_tokens)
+    VALUES (${getUserKey(userId)}, ${JSON.stringify(encrypt(merged))}::jsonb)
+    ON CONFLICT (user_key) DO UPDATE SET
+      google_tokens = EXCLUDED.google_tokens,
+      updated_at = CURRENT_TIMESTAMP
+  `;
 }
 
 export async function getGoogleTokens(userId: string) {
-  const store = await readStore();
-  const encrypted = store.users[getUserKey(userId)]?.googleTokens;
+  const encrypted = (await getStoredUser(userId)).googleTokens;
   return encrypted ? decrypt<GoogleTokenSet>(encrypted) : null;
 }
 
@@ -170,24 +193,29 @@ export async function saveStorageConfig(
   userId: string,
   storage: UserStorageConfig,
 ) {
-  await updateStore((store) => {
-    const key = getUserKey(userId);
-    store.users[key] = { ...store.users[key], storage };
-  });
+  await ensureStoreTable();
+  const sql = getDatabase();
+
+  await sql`
+    INSERT INTO arus_user_private_store (user_key, storage_config)
+    VALUES (${getUserKey(userId)}, ${JSON.stringify(storage)}::jsonb)
+    ON CONFLICT (user_key) DO UPDATE SET
+      storage_config = EXCLUDED.storage_config,
+      updated_at = CURRENT_TIMESTAMP
+  `;
 }
 
 export async function getStorageConfig(userId: string) {
-  const store = await readStore();
-  return store.users[getUserKey(userId)]?.storage ?? null;
+  return (await getStoredUser(userId)).storage ?? null;
 }
 
 export async function removeStorageConfig(userId: string) {
-  await updateStore((store) => {
-    const key = getUserKey(userId);
-    const current = store.users[key];
+  await ensureStoreTable();
+  const sql = getDatabase();
 
-    if (current) {
-      store.users[key] = { googleTokens: current.googleTokens };
-    }
-  });
+  await sql`
+    UPDATE arus_user_private_store
+    SET storage_config = NULL, updated_at = CURRENT_TIMESTAMP
+    WHERE user_key = ${getUserKey(userId)}
+  `;
 }
